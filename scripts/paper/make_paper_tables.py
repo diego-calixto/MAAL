@@ -19,7 +19,7 @@ Outputs (in --out-dir):
 
 Usage:
   python scripts/paper/make_paper_tables.py --run-dir resultados_cluster/paper_faithfulness/<RUN_ID> \
-         --out-dir <manuscript>/tables --experiments baseline Attention CAM MAAL MAAL_V5 MAAL_F
+         --out-dir <manuscript>/tables        # protocol v2 models by default (H-014)
 """
 import argparse
 import csv
@@ -29,7 +29,10 @@ from pathlib import Path
 import numpy as np
 
 NAMES = {"baseline": "MTLB", "Attention": "CNNAM", "CAM": "CAM", "MAAL": "MAAL", "MAAL_R": "MAAL",
-         "MAAL_V5": "MAAL-G", "MAAL_F": "MAAL-F"}
+         "MAAL_V5": "MAAL-G", "MAAL_F": "MAAL-F",
+         # protocol v2 (H-014): scripts/paper/train_protocol_v2.py
+         "V2_MTLB": "MTLB", "V2_CNNAM": "CNNAM", "V2_CAM": "CAM", "V2_MAAL": "MAAL", "V2_MAAL_S": "MAAL-S",
+         "V2_MAAL_G": "MAAL-G", "V2_MAAL_F": "MAAL-F"}
 SRC = {"gradcam_cls": {"en": "Grad-CAM", "pt": "Grad-CAM"}, "intrinsic": {"en": "intrinsic", "pt": "intrínseco"},
        "gradcam_seg_legacy": {"en": "Grad-CAM (seg.)", "pt": "Grad-CAM (seg.)"},
        "stage_contrib_1": {"en": "stage 1 only", "pt": "só estágio 1"},
@@ -168,12 +171,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--out-dir", required=True)
-    p.add_argument("--experiments", nargs="+", default=["baseline", "Attention", "CAM", "MAAL", "MAAL_V5", "MAAL_F"])
+    p.add_argument("--experiments", nargs="+", default=["V2_MTLB", "V2_CNNAM", "V2_CAM", "V2_MAAL", "V2_MAAL_S", "V2_MAAL_G", "V2_MAAL_F"],
+                   help="default: protocol v2 (H-014); the legacy runs are baseline Attention CAM MAAL MAAL_V5 MAAL_F")
     p.add_argument("--folds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     p.add_argument("--steps", type=int, default=50, help="T used for deletion/insertion in the XAI table")
     p.add_argument("--sources", nargs="+", default=["gradcam_cls", "intrinsic"])
     p.add_argument("--stage-steps", type=int, default=10, help="T of the stage sources (eval --stage-steps)")
-    p.add_argument("--stats-reference", default="MAAL_F",
+    p.add_argument("--stats-reference", default="V2_MAAL_F",
                    help="experiment compared (paired tests) against every other experiment")
     args = p.parse_args()
     run, out = Path(args.run_dir), Path(args.out_dir)
@@ -194,7 +198,8 @@ def main():
             if info.exists():
                 ci = json.loads(info.read_text())
                 keys = ci.get("load_report", {}).get("checkpoint_keys", [])
-                code = ("common.run_training_pipeline" if "best_v_iou" in keys else
+                code = ("train_protocol_v2 (inner-validation selection)" if "best_inner_val_iou" in keys else
+                        "common.run_training_pipeline" if "best_v_iou" in keys else
                         "train_maal.run_maal_training_pipeline" if "criterion_state" in keys else "unknown")
                 prov.append({"experiment": exp, "fold": k, "model_type": ci.get("model_type"),
                              "sha256": ci.get("checkpoint_sha256"), "keys": ";".join(keys), "training_code": code,

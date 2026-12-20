@@ -122,3 +122,41 @@ Writes `tab_task_*`, `tab_xai_*`, `tab_rightreasons_*` (EN/PT), `sanity_summary.
 **`run_eval_faithfulness.sh`:** now passes `--stage-maps on --stage-steps 10`.
 
 **`make_architecture_figure_detailed.py`:** detailed data-path diagram with tensor shapes and parameter counts.
+
+## H-014 additions (2026-12-19): protocol v2 (all models re-trained)
+
+New files: `train_protocol_v2.py`, `run_train_protocol_v2.sh`, `src/models/maal_scaled.py` (MAAL-S).
+Changed: `eval_faithfulness.py` (experiments `V2_*`, model type `maal_scaled`, `best_inner_val_iou` in the load report),
+`run_eval_faithfulness.sh` (array indices 7-13), `make_paper_tables.py` (v2 names and defaults, reference `V2_MAAL_F`).
+
+What protocol v2 fixes:
+* **checkpoint on the reporting fold**: the outer split is the evaluator's `GroupKFold(5)`; an inner, group-level
+  validation split (`GroupShuffleSplit`, 15% of the training source images, seed = seed + fold) drives the LR schedule,
+  early stopping and `best.pt`. The test fold is never read during training.
+* **unseeded runs**: Python/NumPy/PyTorch, the DataLoader order and its workers are seeded; cuDNN benchmark off and
+  `torch.use_deterministic_algorithms(True, warn_only=True)` (bilinear-upsampling backward on CUDA stays non-deterministic).
+* **MAAL x MAAL-F confound**: MAAL-S = MAAL + the learned alignment scale of MAAL-F, so MAAL-S and MAAL-F differ only in the classifier.
+* CNNAM: the current `common.{train,validate}_one_epoch` cannot train `src.models.attention` as is (loss keys and 4th output);
+  `train_protocol_v2.py` wraps it without changing its weights, state-dict keys or total loss.
+
+```bash
+sbatch scripts/paper/run_train_protocol_v2.sh                     # 35 tasks: 7 models x 5 folds
+RUN_ID=v2 sbatch --array=7-13 --dependency=afterok:<train_job_id> scripts/paper/run_eval_faithfulness.sh
+python scripts/paper/make_paper_tables.py --run-dir resultados_cluster/paper_faithfulness/v2 --out-dir <manuscript>/tables
+```
+
+Per-fold outputs in `resultados_cluster/protocol_v2/<model>/checkpoints/fold_<k>/`: `best.pt`, `last.pt`, `history.csv`,
+`split_manifest.csv` (train / inner_val / test of every patch), `fold_summary.json` (best epoch, wall-clock time);
+`run_config_*.json` (args, versions, GPU); `resultados_cluster/protocol_v2/dataset_manifest.json` (+ `dataset_patches.csv`).
+With `RAW_DIR=<extracted dataset>` the manifest also records the number and resolution of the source images and any
+source name containing `_` (which would merge photographs into one group).
+
+### Compute cost (H-014)
+`fold_summary.json` of every training fold has a `compute` block: GPU, host, SLURM ids, parameters, peak GPU memory,
+train/val seconds, GPU-hours, images/s and inference ms/image at batch 1 and 32 (timed on inner-validation images).
+After the cluster runs:
+```bash
+python scripts/paper/summarize_compute.py --train-root resultados_cluster/protocol_v2 \
+       --eval-run-dir resultados_cluster/paper_faithfulness/<RUN_ID> --out-dir <manuscript>/tables
+```
+-> `compute_per_fold.csv`, `compute_summary.csv`, `tab_compute_{en,pt}.tex`, `compute_missing.txt`.

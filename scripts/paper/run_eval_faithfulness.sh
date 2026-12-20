@@ -9,6 +9,9 @@
 # Resume after a crash/timeout: resubmit with the SAME RUN_ID (finished folds are skipped):
 #   RUN_ID=<id printed in the log> sbatch scripts/paper/run_eval_faithfulness.sh
 # Array index -> experiment: 0 baseline, 1 Attention, 2 CAM, 3 MAAL, 4 MAAL_V5 (gating), 5 MAAL_F, 6 MAAL_R (MAAL re-trained, seeded).
+# Protocol v2 (H-014; checkpoints from scripts/paper/run_train_protocol_v2.sh, inner-validation selection):
+#   7 V2_MTLB, 8 V2_CNNAM, 9 V2_CAM, 10 V2_MAAL, 11 V2_MAAL_S, 12 V2_MAAL_G, 13 V2_MAAL_F
+#   RUN_ID=<id> sbatch --array=7-13 --dependency=afterok:<train_job_id> scripts/paper/run_eval_faithfulness.sh
 # MAAL_F needs its checkpoints first (scripts/paper/run_train_maal_faithful.sh), then e.g.
 #   RUN_ID=<same id> sbatch --array=5 --dependency=afterok:<train_job_id> scripts/paper/run_eval_faithfulness.sh
 # External (o.o.d.) set, prepared with scripts/paper/prepare_external_dataset.py:
@@ -25,7 +28,7 @@
 
 set -euo pipefail
 
-EXPERIMENTS=(baseline Attention CAM MAAL MAAL_V5 MAAL_F MAAL_R)
+EXPERIMENTS=(baseline Attention CAM MAAL MAAL_V5 MAAL_F MAAL_R V2_MTLB V2_CNNAM V2_CAM V2_MAAL V2_MAAL_S V2_MAAL_G V2_MAAL_F)
 EXP=${EXPERIMENTS[$SLURM_ARRAY_TASK_ID]}
 
 # Same environment as the previous jobs (scripts/run_expG_H_and_eval.sh). Override with VENV=... if needed.

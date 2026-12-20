@@ -138,12 +138,23 @@ EXTRA_CONFIGS = {
         "checkpoint_pattern": "maal_retrain/checkpoints/fold_{fold}/best.pt",
     },
 }
+# Protocol v2 (H-014): every model re-trained by scripts/paper/train_protocol_v2.py with seeds and a
+# checkpoint chosen on an inner validation split of the training folds (the test fold is never read).
+for _key, _dir, _type in (("V2_MTLB", "mtlb", "baseline"), ("V2_CNNAM", "cnnam", "attention"),
+                          ("V2_CAM", "cam", "cam_head"), ("V2_MAAL", "maal", "maal"),
+                          ("V2_MAAL_S", "maal_s", "maal_scaled"), ("V2_MAAL_G", "maal_g", "maal_expi"),
+                          ("V2_MAAL_F", "maal_f", "maal_faithful")):
+    EXTRA_CONFIGS[_key] = {"model_type": _type,
+                           "checkpoint_pattern": f"protocol_v2/{_dir}/checkpoints/fold_{{fold}}/best.pt"}
 
 
 def build_model(model_type):
     if model_type == "maal_faithful":
         from src.models.maal_faithful import MultiTaskNetwork as MAALFaithful
         return MAALFaithful(num_classes_cls=2)
+    if model_type == "maal_scaled":
+        from src.models.maal_scaled import MultiTaskNetwork as MAALScaled
+        return MAALScaled(num_classes_cls=2)
     return make_model(model_type)
 
 
@@ -244,7 +255,8 @@ def load_model_strict(checkpoint_path, model_type, device, allow_nonstrict=False
         "checkpoint_fold": ckpt.get("fold"),
         "checkpoint_epoch": ckpt.get("epoch"),
         "checkpoint_best_iou": (float(ckpt["best_iou"]) if "best_iou" in ckpt else
-                                float(ckpt["best_v_iou"]) if "best_v_iou" in ckpt else None),
+                                float(ckpt["best_v_iou"]) if "best_v_iou" in ckpt else
+                                float(ckpt["best_inner_val_iou"]) if "best_inner_val_iou" in ckpt else None),
         # provenance fingerprint: which training code produced this file
         #   'best_v_iou' + 'fusion_weights'        -> src.utils.common.run_training_pipeline
         #   'best_iou' + 'criterion_state' (alpha) -> src.utils.train_maal.run_maal_training_pipeline

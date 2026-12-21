@@ -220,7 +220,10 @@ def main():
                 lab = np.array([int(r["label"]) for r in tr]); pred = np.array([int(r["pred_class"]) for r in tr])
                 f1, pr, rc = f1_prec_rec(lab, pred)
                 vals = {"f1": f1, "precision": pr, "recall": rc,
-                        "seg_iou": nanmean(r["seg_iou"] for r in tr), "seg_dice": nanmean(r["seg_dice"] for r in tr)}
+                        "seg_iou": nanmean(r["seg_iou"] for r in tr), "seg_dice": nanmean(r["seg_dice"] for r in tr),
+                        # H-022: same per-image values restricted to positive patches (independent of negative sampling)
+                        "seg_iou_pos": nanmean(r["seg_iou"] for r in tr if int(r["label"]) == 1),
+                        "seg_dice_pos": nanmean(r["seg_dice"] for r in tr if int(r["label"]) == 1)}
                 for m, v in vals.items():
                     T.setdefault((exp, m), []).append(v); audit.append([exp, k, "task", m, "", v, len(tr)])
             else:
@@ -264,14 +267,15 @@ def main():
 
     for lang in ("en", "pt"):
         # task table
-        hdr = {"en": ["Model", "F1", "Precision", "Recall", "IoU", "Dice"],
-               "pt": ["Modelo", "F1", "Precisão", "Revocação", "IoU", "Dice"]}[lang]
+        hdr = {"en": ["Model", "F1", "Precision", "Recall", "IoU", "Dice", "IoU (pos.)", "Dice (pos.)"],
+               "pt": ["Modelo", "F1", "Precisão", "Revocação", "IoU", "Dice", "IoU (pos.)", "Dice (pos.)"]}[lang]
         body = []
         for exp in args.experiments:
             body.append([NAMES.get(exp, exp)] + [fmt(*agg(T.get((exp, m), [])), lang, nf)
-                                                 for m in ("f1", "precision", "recall", "seg_iou", "seg_dice")])
-        cap = {"en": "Task performance on the validation folds. Classification metrics refer to the crack class; IoU and Dice are per-image means over all patches.",
-               "pt": "Desempenho nas tarefas nos \\textit{folds} de validação. As métricas de classificação referem-se à classe fissura; IoU e Dice são médias por imagem sobre todos os \\textit{patches}."}[lang]
+                                                 for m in ("f1", "precision", "recall", "seg_iou", "seg_dice",
+                                                           "seg_iou_pos", "seg_dice_pos")])
+        cap = {"en": "Task performance on the test folds. Classification metrics refer to the crack class; IoU and Dice are per-image means over all patches, and the (pos.) columns over positive patches only.",
+               "pt": "Desempenho nas tarefas nos \\textit{folds} de teste. As métricas de classificação referem-se à classe fissura; IoU e Dice são médias por imagem sobre todos os \\textit{patches}, e as colunas (pos.) apenas sobre os \\textit{patches} positivos."}[lang]
         write_table(out / f"tab_task_{lang}.tex", lang, cap, "tab:task", hdr, body, nf)
         # xai table
         hdr = {"en": ["Model", "Map", "Pointing", "Sal. IoU", "Top-$k$ IoU", "Energy", "Entropy",

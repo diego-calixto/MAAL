@@ -1097,7 +1097,14 @@ def main():
         df, splits = get_splits(args.dataset_dir, args.sort_df)
 
     meta_path = out_root / "run_metadata.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"invocations": []}
+    # several array tasks share this file: read with retries, write atomically (H-017, I/O only)
+    meta = {"invocations": []}
+    for _attempt in range(20):
+        try:
+            meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"invocations": []}
+            break
+        except (json.JSONDecodeError, OSError):
+            time.sleep(1 + (os.getpid() % 7) * 0.5)
     meta["invocations"].append({
         "started": now(), "argv": sys.argv, "args": vars(args), "host": socket.gethostname(),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"), "slurm_array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID"),
@@ -1109,11 +1116,15 @@ def main():
         "n_images": int(len(df)),
         "n_positive": int((df["label"] == 1).sum()), "n_groups": int(df["group"].nunique()),
     })
-    meta_path.write_text(json.dumps(meta, indent=2))
+    _tmp = meta_path.with_name(f".run_metadata.{os.getpid()}.{socket.gethostname()}.tmp")
+    _tmp.write_text(json.dumps(meta, indent=2))
+    os.replace(_tmp, meta_path)
 
     splits_path = out_root / ("external_images.csv" if splits is None else "splits.csv")
     if not splits_path.exists():
-        with open(splits_path, "w", newline="", encoding="utf-8") as f:
+        # several array tasks may start together: write a private temp file, then rename (H-017, I/O only)
+        _stmp = splits_path.with_name(f".{splits_path.name}.{os.getpid()}.{socket.gethostname()}.tmp")
+        with open(_stmp, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["fold", "df_index", "filename", "group", "label"])
             parts = [("all", range(len(df)))] if splits is None else [(k, v) for k, (_, v) in enumerate(splits)]
@@ -1121,6 +1132,7 @@ def main():
                 for i in vidx:
                     r = df.iloc[i]
                     w.writerow([k, int(i), r["filename"], r["group"], int(r["label"])])
+        os.replace(_stmp, splits_path)
 
     for exp in args.experiments:
         if exp not in configs:

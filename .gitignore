@@ -8,4 +8,6 @@ checkpoints/
 src/charts/gradcams/
 dados/
 merge_dados.py
-resultados_cluster/
+resultados_cluster/# DeepCrack (licence: non-commercial research use) - rebuilt on the cluster by scripts/paper/apuana/prepare_deepcrack.sh
+external_raw/
+processed_external_*/

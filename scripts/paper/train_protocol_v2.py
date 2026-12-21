@@ -67,7 +67,7 @@ import sklearn  # noqa: E402
 import src.utils.common as common  # noqa: E402
 from src.utils.common import (  # noqa: E402
     ALIGNMENT_WEIGHT, BATCH_SIZE, IMAGE_SIZE, LEARNING_RATE, N_SPLITS, NUM_EPOCHS, WEIGHT_DECAY,
-    CrackDataset, prepare_dataframe, save_checkpoint, train_one_epoch, validate_one_epoch,
+    CrackDataset, prepare_dataframe, train_one_epoch, validate_one_epoch,
 )
 
 ES_PATIENCE = 6          # as in src/utils/common.run_training_pipeline
@@ -228,6 +228,33 @@ def environment():
     }
 
 
+def save_atomic(state, path):
+    """torch.save to a temporary file, then rename: a job killed while writing (preemption) never leaves a
+    truncated checkpoint behind."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(state, tmp)
+    os.replace(tmp, path)
+
+
+def rng_state(gen):
+    st = {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
+          "loader_generator": gen.get_state()}
+    if torch.cuda.is_available():
+        st["cuda"] = torch.cuda.get_rng_state_all()
+    return st
+
+
+def set_rng_state(st, gen):
+    random.setstate(st["python"])
+    np.random.set_state(st["numpy"])
+    torch.set_rng_state(st["torch"])
+    gen.set_state(st["loader_generator"])
+    if "cuda" in st and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(st["cuda"])
+
+
 def sync(device):
     if device == "cuda":
         torch.cuda.synchronize()
@@ -299,12 +326,15 @@ def train_fold(model_name, fold, train_df, test_df, args, ckpt_root):
     nw = common.NUM_WORKERS if args.num_workers is None else args.num_workers
     gen = torch.Generator()
     gen.manual_seed(fold_seed)
+    # persistent_workers=False below: the workers are re-created every epoch, so their seeds come from `gen`
+    # (saved in every checkpoint) and a run resumed after preemption sees the same batches and augmentations
+    # as an uninterrupted run.
     pin = device == "cuda"
     train_loader = DataLoader(CrackDataset(tr_df, img_size=IMAGE_SIZE, augment=True), batch_size=BATCH_SIZE,
-                              shuffle=True, num_workers=nw, pin_memory=pin, persistent_workers=nw > 0,
+                              shuffle=True, num_workers=nw, pin_memory=pin, persistent_workers=False,
                               worker_init_fn=worker_init_fn, generator=gen)
     val_loader = DataLoader(CrackDataset(iv_df, img_size=IMAGE_SIZE, augment=False), batch_size=BATCH_SIZE,
-                            shuffle=False, num_workers=nw, pin_memory=pin, persistent_workers=nw > 0,
+                            shuffle=False, num_workers=nw, pin_memory=pin, persistent_workers=False,
                             worker_init_fn=worker_init_fn)
 
     model, criterion, loop = make_model_and_loss(model_name)
@@ -323,9 +353,29 @@ def train_fold(model_name, fold, train_df, test_df, args, ckpt_root):
         from src.utils.train_maal import train_one_epoch_maal, validate_one_epoch_maal
 
     hist, best_iou, best_epoch, es_wait = [], -1.0, -1, 0
-    t_fold = time.time()
+    start_epoch, prior_seconds, resumes = 0, 0.0, []
     n_epochs = args.max_epochs or NUM_EPOCHS
-    for epoch in range(n_epochs):
+    last_path = fold_dir / "last.pt"
+    if last_path.exists() and not args.overwrite:
+        # resume after preemption / time limit: restore everything saved at the end of the last finished epoch
+        ck = torch.load(last_path, map_location=device, weights_only=False)
+        if ck.get("protocol") == "v2" and "rng" in ck and ck.get("seed") == fold_seed:
+            model.load_state_dict(ck["model_state"])
+            optimizer.load_state_dict(ck["optimizer_state"])
+            scheduler.load_state_dict(ck["scheduler_state"])
+            scaler.load_state_dict(ck["scaler_state"])
+            if loop == "maal_loop":
+                criterion.load_state_dict(ck["criterion_state"])
+            hist, best_iou, best_epoch, es_wait = ck["history"], ck["best_inner_val_iou"], ck["best_epoch"], ck["es_wait"]
+            start_epoch, prior_seconds = ck["epoch"] + 1, ck["elapsed_seconds"]
+            resumes = ck.get("resumes", []) + [start_epoch]
+            set_rng_state(ck["rng"], gen)
+            print(f"[{model_name} f{fold}] resuming after epoch {start_epoch} (last.pt)", flush=True)
+        del ck
+    t_fold = time.time() - prior_seconds
+    if es_wait >= ES_PATIENCE:
+        start_epoch = n_epochs  # early stopping had already been reached before the interruption
+    for epoch in range(start_epoch, n_epochs):
         t0 = time.time()
         if loop == "common":
             t_loss, t_acc, t_iou = train_one_epoch(model, train_loader, optimizer, criterion, device, scaler, epoch=epoch)
@@ -346,22 +396,24 @@ def train_fold(model_name, fold, train_df, test_df, args, ckpt_root):
             best_iou, best_epoch, es_wait = float(v_iou), epoch, 0
         else:
             es_wait += 1
-        state = {"protocol": "v2", "model_name": model_name, "fold": fold, "epoch": epoch,
-                 "model_state": model.state_dict(), "optimizer_state": optimizer.state_dict(),
-                 "scaler_state": scaler.state_dict(), "scheduler_state": scheduler.state_dict(),
-                 "best_inner_val_iou": best_iou, "es_wait": es_wait, "seed": fold_seed}
-        if loop == "maal_loop":
-            state["criterion_state"] = criterion.state_dict()
-        if hasattr(model, "fusion_conv"):
-            state["fusion_weights"] = model.fusion_conv.weight.data.cpu()
-        save_checkpoint(state, str(fold_dir / "last.pt"))
-        if is_best:
-            save_checkpoint(state, str(fold_dir / "best.pt"))
         row = {"epoch": epoch + 1, "train_loss": t_loss, "train_acc": t_acc, "train_iou": t_iou,
                "inner_val_loss": v_loss, "inner_val_acc": v_acc, "inner_val_f1": v_f1, "inner_val_iou": v_iou,
                "lr": optimizer.param_groups[0]["lr"], "is_best": int(is_best), "seconds": round(time.time() - t0, 1),
                "train_seconds": round(t_train, 1), "val_seconds": round(time.time() - t0 - t_train, 1)}
         hist.append(row)
+        state = {"protocol": "v2", "model_name": model_name, "fold": fold, "epoch": epoch,
+                 "model_state": model.state_dict(), "optimizer_state": optimizer.state_dict(),
+                 "scaler_state": scaler.state_dict(), "scheduler_state": scheduler.state_dict(),
+                 "best_inner_val_iou": best_iou, "best_epoch": best_epoch, "es_wait": es_wait, "seed": fold_seed,
+                 "history": hist, "elapsed_seconds": time.time() - t_fold, "resumes": resumes,
+                 "rng": rng_state(gen)}
+        if loop == "maal_loop":
+            state["criterion_state"] = criterion.state_dict()
+        if hasattr(model, "fusion_conv"):
+            state["fusion_weights"] = model.fusion_conv.weight.data.cpu()
+        if is_best:
+            save_atomic(state, fold_dir / "best.pt")
+        save_atomic(state, last_path)
         write_csv(fold_dir / "history.csv", hist, list(row.keys()))
         print(f"[{model_name} f{fold}] epoch {epoch + 1}: train_loss {t_loss:.4f} inner_val_iou {v_iou:.4f}"
               f"{' *' if is_best else ''} ({row['seconds']} s)", flush=True)
@@ -388,7 +440,7 @@ def train_fold(model_name, fold, train_df, test_df, args, ckpt_root):
     }
     summary = {"model": model_name, "fold": fold, "seed": fold_seed, "best_epoch": best_epoch + 1,
                "best_inner_val_iou": best_iou, "epochs_run": len(hist),
-               "wall_clock_seconds": round(wall, 1), "compute": compute,
+               "wall_clock_seconds": round(wall, 1), "resumed_at_epochs": resumes, "compute": compute,
                "n_train": int(len(tr_df)), "n_inner_val": int(len(iv_df)), "n_test": int(len(test_df)),
                "n_groups_train": int(tr_df["group"].nunique()), "n_groups_inner_val": int(iv_df["group"].nunique()),
                "n_groups_test": int(test_df["group"].nunique()),

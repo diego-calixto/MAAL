@@ -30,6 +30,7 @@ import csv
 import datetime as dt
 import json
 import random
+import re
 import shutil
 from pathlib import Path
 
@@ -39,14 +40,19 @@ import numpy as np
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 
 
-def list_files(d):
-    return sorted(p for p in Path(d).rglob("*") if p.is_file() and p.suffix.lower() in IMG_EXT)
+def list_files(dirs):
+    # H-023: accepts one or more directories (e.g. DeepCrack train_img and test_img)
+    dirs = [dirs] if isinstance(dirs, (str, Path)) else dirs
+    return sorted(p for d in dirs for p in Path(d).rglob("*") if p.is_file() and p.suffix.lower() in IMG_EXT)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--images-dir", required=True)
-    p.add_argument("--masks-dir", required=True)
+    p.add_argument("--images-dir", required=True, nargs="+")
+    p.add_argument("--masks-dir", required=True, nargs="+")
+    p.add_argument("--group-regex", default=None,
+                   help="H-023: regex applied to the image stem; group(1) is the source-photo id used as the "
+                        "group (e.g. '^(.*?)(?:-\\d+)?$' for DeepCrack). Default: every image is its own group.")
     p.add_argument("--output-dir", required=True)
     p.add_argument("--name", required=True, help="name of the external set (stored in manifest.json)")
     p.add_argument("--mask-suffix", default="", help="suffix to strip from mask stems, e.g. '_mask'")
@@ -68,27 +74,36 @@ def main():
             raise SystemExit(f"{out} exists; use --overwrite to rebuild it.")
         shutil.rmtree(out)
 
+    # H-023: the i-th --images-dir is paired with the i-th --masks-dir (DeepCrack reuses some stems,
+    # e.g. 11289-1, in train and test with different images), so pairing is by (directory index, stem).
+    if len(args.images_dir) != len(args.masks_dir):
+        raise SystemExit("--images-dir and --masks-dir need the same number of directories")
+    multi = len(args.images_dir) > 1
     masks = {}
-    for m in list_files(args.masks_dir):
-        stem = m.stem[:-len(args.mask_suffix)] if args.mask_suffix and m.stem.endswith(args.mask_suffix) else m.stem
-        if stem in masks:
-            raise SystemExit(f"Two masks with stem '{stem}': {masks[stem]} and {m}")
-        masks[stem] = m
-    images = list_files(args.images_dir)
+    images = []
+    for i, (idir, mdir) in enumerate(zip(args.images_dir, args.masks_dir)):
+        for m in list_files(mdir):
+            stem = m.stem[:-len(args.mask_suffix)] if args.mask_suffix and m.stem.endswith(args.mask_suffix) else m.stem
+            if (i, stem) in masks:
+                raise SystemExit(f"Two masks with stem '{stem}': {masks[(i, stem)]} and {m}")
+            masks[(i, stem)] = m
+        images += [(i, q) for q in list_files(idir)]
 
     rng = random.Random(args.seed)
     stats = {"source_images": len(images), "paired": 0, "unpaired_images": 0, "unreadable": 0,
              "too_small": 0, "Positive": 0, "Negative": 0, "Discarded": 0}
     seen_ids = set()
+    group_re = re.compile(args.group_regex) if args.group_regex else None
+    groups = {}
     out.mkdir(parents=True)
     with open(out / "patches.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["filename", "label", "source_image", "source_mask", "y", "x", "crack_pixels"])
-        for img_path in images:
-            if img_path.stem not in masks:
+        for dir_i, img_path in images:
+            if (dir_i, img_path.stem) not in masks:
                 stats["unpaired_images"] += 1
                 continue
-            mask_path = masks[img_path.stem]
+            mask_path = masks[(dir_i, img_path.stem)]
             img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
             mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
             if img is None or mask is None:
@@ -105,6 +120,17 @@ def main():
                 stats["too_small"] += 1
                 continue
             file_id = img_path.stem.replace("_", "-")
+            if multi:   # H-023: keep ids unique when two directories reuse a stem
+                file_id = f"{file_id}-{Path(args.images_dir[dir_i]).name}".replace("_", "-")
+            if group_re is not None:
+                # H-023: prefix the patch name with the source-photo id, so that
+                # prepare_dataframe's filename.split('_')[0] returns that id as the group.
+                gm = group_re.match(img_path.stem)
+                if gm is None or not gm.group(1):
+                    raise SystemExit(f"--group-regex does not match '{img_path.stem}'")
+                gid = gm.group(1).replace("_", "-")
+                groups.setdefault(gid, []).append(str(img_path))
+                file_id = f"{gid}_{file_id}"
             if file_id in seen_ids:
                 raise SystemExit(f"Duplicate image id after sanitising: {file_id}")
             seen_ids.add(file_id)
@@ -132,6 +158,8 @@ def main():
     (out / "manifest.json").write_text(json.dumps({
         "name": args.name, "created": dt.datetime.now().isoformat(timespec="seconds"),
         "args": vars(args), "stats": stats,
+        "groups": ({"n_groups": len(groups), "n_multi_image": sum(len(v) > 1 for v in groups.values()),
+                    "members": groups} if group_re is not None else "one group per source image"),
         "rule": "same crop/label rule as src/data/prepare_dataset.py create_balanced_dataset; "
                 "masks binarised at mask_threshold; seeded negative sampling; '_' -> '-' in ids",
     }, indent=2))

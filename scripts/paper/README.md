@@ -160,3 +160,14 @@ python scripts/paper/summarize_compute.py --train-root resultados_cluster/protoc
        --eval-run-dir resultados_cluster/paper_faithfulness/<RUN_ID> --out-dir <manuscript>/tables
 ```
 -> `compute_per_fold.csv`, `compute_summary.csv`, `tab_compute_{en,pt}.tex`, `compute_missing.txt`.
+
+## Apuana cluster (CIn/UFPE): one submission for the whole protocol-v2 run (H-017)
+Step-by-step guide (Portuguese): `scripts/paper/apuana/PASSO_A_PASSO.md`. On the login node:
+```bash
+bash ~/MAAL/scripts/paper/apuana/preflight.sh     # environment, code, dataset, ResNet-50 weights, GPU nodes
+bash ~/MAAL/scripts/paper/apuana/submit_all.sh    # smoke -> train (35) -> eval (35) -> tables + .tar.gz
+bash ~/MAAL/scripts/paper/apuana/status.sh        # progress
+```
+Outputs in `$SCRATCH/maal_v2` (`protocol_v2/`, `paper_faithfulness/<RUN_ID>/`, `paper_tables/`, `logs/`); the package
+without checkpoints goes to `~/maal_v2_results/`. Jobs are requeued after preemption and resume (training from
+`last.pt`, evaluation from the per-image CSVs). Running `submit_all.sh` again submits only what has not finished.

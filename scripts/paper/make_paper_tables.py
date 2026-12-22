@@ -71,7 +71,9 @@ def paired_stats(pairs, n_boot=2000, seed=0):
     res.update(mean_a=float(a.mean()), mean_b=float(b.mean()), mean_diff=float(d.mean()))
     groups = {}
     for (f, g, _, _), di in zip(pr, d):
-        groups.setdefault((f, g), []).append(di)
+        # key by source image only: in-distribution each group lives in one fold (same result as (f, g)); on the
+        # external set (DeepCrack) every image is scored by all 5 fold models and must count once, not 5 times
+        groups.setdefault(g, []).append(di)
     keys = list(groups)
     dg = np.array([np.mean(groups[k]) for k in keys])        # one mean difference per source image (cluster)
     res["n_groups"] = len(keys)

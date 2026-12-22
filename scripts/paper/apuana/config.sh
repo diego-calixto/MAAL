@@ -10,7 +10,7 @@
 # --- code, environment and data -----------------------------------------------------------------
 export REPO=${REPO:-$HOME/MAAL}
 if [[ -z "${VENV:-}" ]]; then                      # the venv used by the earlier jobs
-    for _v in "$HOME/maal" "$HOME/env_maal"; do
+    for _v in "$HOME/maal" "$HOME/env_maal" "$REPO/.venv"; do
         if [[ -f "$_v/bin/activate" ]]; then VENV=$_v; break; fi
     done
 fi

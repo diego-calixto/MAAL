@@ -43,7 +43,7 @@ grep -q '"maal_f_l0"' "$REPO/scripts/paper/train_protocol_v2.py" || die "$REPO h
 grep -q 'V2_MAAL_F_L0' "$REPO/scripts/paper/eval_faithfulness.py" || die "$REPO/scripts/paper/eval_faithfulness.py has no V2_MAAL_F_L0."
 [[ -f "$VENV/bin/activate" ]] || die "virtual environment not found: $VENV (set VENV=...)"
 [[ -d "$DATASET_DIR/Positive/images" && -d "$DATASET_DIR/Negative/images" ]] || die "dataset not found in $DATASET_DIR"
-[[ -d "$WORK/protocol_v2/maal_f" ]] || die "$WORK is not the main run's folder (no protocol_v2/maal_f): set WORK=..."
+[[ -d "$WORK/protocol_v2" ]] || die "$WORK is not the main run's folder (no protocol_v2/): set WORK=..."
 DO_EXT=0; [[ "$EXT_DIR" != "none" && -d "$EXT_DIR/Positive/images" ]] && DO_EXT=1
 [[ "$DO_EXT" == "1" ]] || echo "WARNING: external set not found in $EXT_DIR: the DeepCrack evaluation is NOT submitted."
 if command -v squeue >/dev/null 2>&1 && [[ "${FORCE:-0}" != "1" ]]; then

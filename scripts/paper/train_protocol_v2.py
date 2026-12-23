@@ -25,6 +25,8 @@ its original main().  Per-epoch training/validation functions are imported uncha
 No existing file is modified.
 
 Models (--model):  mtlb, cnnam, cam, maal, maal_s, maal_g, maal_f
+                   maal_f_l0: MAAL-F with lambda = 0 (no alignment loss), the control of H-030; same network,
+                   same seeds and protocol, the alignment term is still logged but has weight 0
 
 Outputs, under <out-root>/<model>/:
   checkpoints/fold_<k>/{best.pt,last.pt}      (key 'model_state'; MAAL-G also 'criterion_state')
@@ -96,6 +98,12 @@ class LogKeysAdapter(torch.nn.Module):
         return total, d
 
 
+def align_weight(name):
+    """Weight of the alignment term in the loss: 0 for MTLB (no alignment) and for the control maal_f_l0
+    (H-030), ALIGNMENT_WEIGHT for every other model."""
+    return 0.0 if name in ("mtlb", "maal_f_l0") else ALIGNMENT_WEIGHT
+
+
 def make_model_and_loss(name):
     if name == "mtlb":
         from src.models.baseline import MultiTaskNetwork, MultiTaskLoss
@@ -116,7 +124,7 @@ def make_model_and_loss(name):
     if name == "cam":
         from src.models.cam_head import MultiTaskNetwork, MultiTaskLoss
         return MultiTaskNetwork(num_classes_cls=2), MultiTaskLoss(w_cls=1.0, w_seg=1.0, w_align=ALIGNMENT_WEIGHT), "common"
-    if name in ("maal", "maal_s", "maal_f"):
+    if name in ("maal", "maal_s", "maal_f", "maal_f_l0"):
         from src.models.maal import MultiTaskLoss
         if name == "maal":
             from src.models.maal import MultiTaskNetwork
@@ -125,7 +133,7 @@ def make_model_and_loss(name):
         else:
             from src.models.maal_faithful import MultiTaskNetwork
         return (MultiTaskNetwork(num_classes_cls=2, fusion_mode='learned_forward'),
-                MultiTaskLoss(w_cls=1.0, w_seg=1.0, w_align=ALIGNMENT_WEIGHT), "common")
+                MultiTaskLoss(w_cls=1.0, w_seg=1.0, w_align=align_weight(name)), "common")
     if name == "maal_g":
         from src.models.maal_expI import MultiTaskNetwork, MultiTaskLoss
         return (MultiTaskNetwork(num_classes_cls=2, fusion_mode='learned_forward'),
@@ -133,7 +141,7 @@ def make_model_and_loss(name):
     raise ValueError(name)
 
 
-MODELS = ("mtlb", "cnnam", "cam", "maal", "maal_s", "maal_g", "maal_f")
+MODELS = ("mtlb", "cnnam", "cam", "maal", "maal_s", "maal_g", "maal_f", "maal_f_l0")
 
 
 # --------------------------------------------------------------------------
@@ -487,6 +495,7 @@ def main():
                         "LEARNING_RATE": LEARNING_RATE, "WEIGHT_DECAY": WEIGHT_DECAY,
                         "ReduceLROnPlateau": {"mode": "max", "factor": LR_FACTOR, "patience": LR_PATIENCE},
                         "early_stopping_patience": ES_PATIENCE, "ALIGNMENT_WEIGHT": ALIGNMENT_WEIGHT,
+                        "alignment_weight_used": align_weight(args.model),
                         "AMP": bool(common.USE_AUTOCAST), "deterministic": not args.no_deterministic}}
     (ckpt_root / f"run_config_folds{'-'.join(map(str, args.folds))}_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.json").write_text(json.dumps(cfg, indent=2))
     print(json.dumps(cfg["environment"]), flush=True)

@@ -59,4 +59,10 @@ export MAX_PARALLEL=${MAX_PARALLEL:-}              # e.g. 4 -> at most 4 array t
 # --- the 7 models: array task i -> model i / 5, fold i % 5 (same map as run_train_protocol_v2.sh) --
 MODELS=(mtlb cnnam cam maal maal_s maal_g maal_f)
 EXPERIMENTS=(V2_MTLB V2_CNNAM V2_CAM V2_MAAL V2_MAAL_S V2_MAAL_G V2_MAAL_F)
+# MODEL_SET=lambda0: only the control MAAL-F with lambda = 0 (H-030), submitted by submit_lambda0.sh.
+# Unset (the default) leaves the 7 models above unchanged.
+if [[ "${MODEL_SET:-}" == "lambda0" ]]; then
+    MODELS=(maal_f_l0)
+    EXPERIMENTS=(V2_MAAL_F_L0)
+fi
 N_FOLDS=5

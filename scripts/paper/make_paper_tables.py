@@ -32,7 +32,8 @@ NAMES = {"baseline": "MTLB", "Attention": "CNNAM", "CAM": "CAM", "MAAL": "MAAL",
          "MAAL_V5": "MAAL-G", "MAAL_F": "MAAL-F",
          # protocol v2 (H-014): scripts/paper/train_protocol_v2.py
          "V2_MTLB": "MTLB", "V2_CNNAM": "CNNAM", "V2_CAM": "CAM", "V2_MAAL": "MAAL", "V2_MAAL_S": "MAAL-S",
-         "V2_MAAL_G": "MAAL-G", "V2_MAAL_F": "MAAL-F"}
+         "V2_MAAL_G": "MAAL-G", "V2_MAAL_F": "MAAL-F",
+         "V2_MAAL_F_L0": "MAAL-F ($\\lambda=0$)"}   # control of H-030; add it with --experiments
 SRC = {"gradcam_cls": {"en": "Grad-CAM", "pt": "Grad-CAM"}, "intrinsic": {"en": "intrinsic", "pt": "intrínseco"},
        "gradcam_seg_legacy": {"en": "Grad-CAM (seg.)", "pt": "Grad-CAM (seg.)"},
        "stage_contrib_1": {"en": "stage 1 only", "pt": "só estágio 1"},

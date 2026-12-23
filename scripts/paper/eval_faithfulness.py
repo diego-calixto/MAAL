@@ -143,7 +143,8 @@ EXTRA_CONFIGS = {
 for _key, _dir, _type in (("V2_MTLB", "mtlb", "baseline"), ("V2_CNNAM", "cnnam", "attention"),
                           ("V2_CAM", "cam", "cam_head"), ("V2_MAAL", "maal", "maal"),
                           ("V2_MAAL_S", "maal_s", "maal_scaled"), ("V2_MAAL_G", "maal_g", "maal_expi"),
-                          ("V2_MAAL_F", "maal_f", "maal_faithful")):
+                          ("V2_MAAL_F", "maal_f", "maal_faithful"),
+                          ("V2_MAAL_F_L0", "maal_f_l0", "maal_faithful")):   # MAAL-F, lambda = 0 (H-030)
     EXTRA_CONFIGS[_key] = {"model_type": _type,
                            "checkpoint_pattern": f"protocol_v2/{_dir}/checkpoints/fold_{{fold}}/best.pt"}
 
